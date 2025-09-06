@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Event Exit Planner – Wembley</title>
+  <meta name="theme-color" content="#111827">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png" sizes="192x192">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <style>
+    :root {
+      --bg:#0b1215; --card:#101820; --text:#e6f1f2; --muted:#9fb2b7; --accent:#22d3ee;
+    }
+    * { box-sizing:border-box }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; background:var(--bg); color:var(--text); }
+    header { display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid #1f2937; }
+    h1 { font-size: clamp(18px, 3.5vw, 22px); margin:0; }
+    .wrap { padding: 12px 16px; display:grid; gap:12px; }
+    .card { background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.02)); border:1px solid rgba(255,255,255,.08); border-radius:14px; padding:12px; }
+    .muted { color: var(--muted); }
+    label { font-size:14px; }
+    select { background:#0f172a; color:var(--text); border:1px solid #334155; border-radius:10px; padding:8px; width: 100%; }
+    .grid { display:grid; gap:10px; grid-template-columns: 1fr 1fr; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    #map { height: 380px; border-radius: 12px; overflow:hidden; }
+    .list .item { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; border:1px solid rgba(255,255,255,.06); border-radius:12px; padding:10px; }
+    .item h3 { margin:0 0 6px 0; font-size:16px }
+    .meta { font-size:14px; color:var(--muted) }
+    .actions a, .actions button { display:inline-block; margin-right:6px; margin-top:6px; padding:8px 10px; border-radius:10px; border:1px solid rgba(255,255,255,.16); background:transparent; color:var(--text); text-decoration:none; }
+    .actions button { cursor:pointer }
+    .badge { background:linear-gradient(90deg, var(--accent), #60a5fa); -webkit-background-clip:text; background-clip:text; color:transparent; font-weight:700 }
+    footer { text-align:center; color:var(--muted); font-size:12px; padding: 8px 0 16px }
+  </style>
+</head>
+<body>
+  <header>
+    <h1><span class="badge">Event Exit Planner</span> – Wembley</h1>
+    <button id="installBtn" style="display:none">Zum Home-Bildschirm</button>
+  </header>
+
+  <div class="wrap">
+    <section class="card grid">
+      <div>
+        <label>Veranstaltungsort</label>
+        <div class="muted" style="margin-top:6px"><strong>Wembley Stadium</strong>, London</div>
+        <div class="muted" style="margin-top:6px">Tipp: Laufe ~25–30 Min. in eine der Alternativrichtungen – oft viel entspannter als die drei Wembley-Stationen.</div>
+      </div>
+      <div>
+        <label for="pace">Geh-Tempo</label>
+        <select id="pace">
+          <option value="4.5">Gemütlich (4,5 km/h)</option>
+          <option value="5.0" selected>Normal (5,0 km/h)</option>
+          <option value="5.5">Zügig (5,5 km/h)</option>
+          <option value="6.0">Sportlich (6,0 km/h)</option>
+        </select>
+        <div class="muted" style="margin-top:6px">Zeiten werden mit deinem Tempo neu berechnet.</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div id="map" role="img" aria-label="Karte mit Wembley und Alternativ-Stationen"></div>
+    </section>
+
+    <section class="card list" id="list"></section>
+
+    <footer>Daten: OpenStreetMap · Keine Gewähr für Live-Auslastung. Plane etwas Reserve ein.</footer>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script>
+    const wembley = {lat:51.5560, lon:-0.2796, name:"Wembley Stadium"};
+    const stations = [
+      {"name":"Neasden (Jubilee Line)","lat":51.5539,"lon":-0.2495,"notes":"Meist leerer als Wembley Park; gute Option Richtung Innenstadt (Jubilee).","slug":"neasden"},
+      {"name":"Stonebridge Park (Bakerloo + Overground)","lat":51.5439,"lon":-0.2750,"notes":"Südlich; oft deutlich entspannter als Wembley Central.","slug":"stonebridge-park"},
+      {"name":"North Wembley (Bakerloo + Overground)","lat":51.5627,"lon":-0.3030,"notes":"Nordwestlich; ruhigere Alternative zur Wembley Central.","slug":"north-wembley"}
+    ];
+
+    function haversine(lat1, lon1, lat2, lon2){
+      const R = 6371e3;
+      const toRad = d=>d*Math.PI/180;
+      const dLat = toRad(lat2-lat1);
+      const dLon = toRad(lon2-lon1);
+      const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+      const c = 2*Math.asin(Math.sqrt(a));
+      return R*c;
+    }
+
+    function minutesFor(distanceMeters, speedKmH){
+      const km = distanceMeters/1000;
+      const hours = km / speedKmH;
+      return Math.round(hours*60);
+    }
+
+    function openMapsLink(st){
+      const origin = `${wembley.lat},${wembley.lon}`;
+      const dest = `${st.lat},${st.lon}`;
+      const url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=walking`;
+      window.open(url, "_blank");
+    }
+
+    function renderList(){
+      const pace = parseFloat(document.getElementById('pace').value);
+      const root = document.getElementById('list');
+      root.innerHTML = "";
+      stations
+        .map(st => ({...st, dist: haversine(wembley.lat, wembley.lon, st.lat, st.lon)}))
+        .sort((a,b) => a.dist-b.dist)
+        .forEach(st => {
+          const mins = minutesFor(st.dist, pace);
+          const km = (st.dist/1000).toFixed(2);
+          const item = document.createElement('div');
+          item.className = "item";
+          item.innerHTML = `
+            <div>
+              <h3>${st.name}</h3>
+              <div class="meta">${km} km · ~ ${mins} Min</div>
+              <div class="muted" style="margin-top:6px">${st.notes}</div>
+            </div>
+            <div class="actions">
+              <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(st.name)}" target="_blank" rel="noopener">Auf Karte zeigen</a>
+              <button onclick='openMapsLink({lat:${st.lat}, lon:${st.lon}, name:"${st.name}"})'>Navigation</button>
+            </div>
+          `;
+          root.appendChild(item);
+        });
+    }
+
+    // Map
+    const map = L.map('map', { zoomControl: true, attributionControl: true }).setView([wembley.lat, wembley.lon], 14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+
+    const wembleyMarker = L.marker([wembley.lat, wembley.lon]).addTo(map).bindPopup('<b>Wembley Stadium</b>');
+
+    stations.forEach(st => {
+      L.marker([st.lat, st.lon]).addTo(map).bindPopup(`<b>${st.name}</b>`);
+      L.polyline([[wembley.lat, wembley.lon], [st.lat, st.lon]]).addTo(map);
+    });
+
+    document.getElementById('pace').addEventListener('change', renderList);
+    renderList();
+
+    // PWA
+    let deferredPrompt;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      const btn = document.getElementById('installBtn');
+      btn.style.display = 'inline-block';
+      btn.onclick = async () => {
+        btn.style.display = 'none';
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+      }
+    });
+    if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(_=>{}); }
+  </script>
+</body>
+</html>
